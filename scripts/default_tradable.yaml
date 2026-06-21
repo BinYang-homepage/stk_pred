@@ -1,0 +1,211 @@
+# =========================================
+# default_tradable.yaml —— 可交易股票增强实验配置
+# 基于 default.yaml，增加可交易性相关配置
+# =========================================
+
+# ========== 运行基本项 ==========
+seed: 2025                  # 全局随机种子（影响打乱/初始化等）
+
+paths:
+  data_dir: "E:/PythonWork/quantlab3/data"       # 行情/缓存等本地数据目录
+  results_dir: "E:/PythonWork/quantlab3/results" # 实验/报告/输出目录
+  model_dir: "E:/PythonWork/quantlab3/models/production_model"  # 预测模型保存/加载目录
+
+# 数据源：可写字符串 tushare/baostock；也可写字典，便于传 token 等参数
+data_source:
+  name: tushare                                   # tushare | baostock
+  tushare_token: "YOUR_TUSHARE_TOKEN"   # 本地填入；勿提交真实 token
+
+# 仅 run_predict 使用；run_experiment 会忽略该段
+data_io:
+  read_cached_only: False                         # true=完全不联网拉取，直接按 cached_globs 读取本地面板
+  cached_globs: "E:/PythonWork/quantlab3/data/*_daily.csv"   # 本地个股文件通配符（可指向 parquet/csv）
+  read_from_date: "2022-01-01"                    # 只读 >= 此日期，加快加载
+
+# ========== 市场与样本窗口 ==========
+market:
+  start_date: "2019-01-02"     # 样本起始交易日（延长到3年前）
+  end_date: "2025-09-23"       # 样本结束交易日；设 null 则自动解析到最近可用日
+  index_code: "sh.000300"      # 指数代码（沪深300，用作风格/超额收益等基准）
+  universe_max: null          # 限制股票池上限（扩大样本规模）
+  drop_st: true                # 回测侧是否将 ST 视为不可交易（信号仍会算，但下单过滤）
+
+windows:
+  train_days: 504              # 每轮训练窗长度（交易日数，≈3年）
+  val_days: 20                 # 每轮验证窗长度（交易日数，增加验证窗口）
+  embargo_days: 2              # 训练结束到验证开始的隔离天数，防止标签泄露
+  only_valid_y_dates: true     # true=仅保留 y 有效的日期参与切窗（可减少无效样本）
+  train_start_date: "2022-01-01"       # 设定滚动的左起点（延长历史数据）；null=从最早可用日开始
+
+  # 仅 run_predict 使用；run_experiment 会忽略
+  start_predict_date: "2025-09-01"  # 预测起始日（构造推理序列的末日下界）
+
+# ========== 特征与标签 ==========
+features:
+  window: 30                   # 某些特征内部窗口的通用占位（当前实现多数按各自窗口）
+  seq_len: 30                  # 每个样本的时间长度 L（滑窗长度）
+  groups:                      # 特征组开关（详见 features.engine）
+    LIQ: true                  # 流动性：Amihud/Amihud5/Amihud20
+    VOLA: true                 # 波动率：Parkinson10/RS10
+    EVENT: true                # 事件：涨跌停/一字板/停牌长度
+    STYLE: true                # 风格：与指数的 CAPM 残差波动（需 index_df）
+    CSZ: true                  # 当日横截面 z-score（稳健，默认建议开）
+
+labels:
+  horizon: 2                   # 预测持有期 H（如 "开盘买入 ~ H日后收盘卖出"的超额收益）
+  winsor:                      # 训练前对 y 做分位缩尾，减少极端值影响
+    enable: true
+    p_low: 0.01
+    p_high: 0.99
+    min_n: 100
+  limit_up_detection:          # T+1涨停检测（用于分类标签）
+    enable: true               # 是否启用涨停检测
+    limit_up_th: 0.098         # 涨停阈值（0.098 = 9.8%）
+    eps_bp: 10.0               # 容差基点（10bp = 0.1%）
+
+  # 说明：netize 是"净收益标签"的占位配置（含成本/换手惩罚），目前实现未接入该段；
+  # 若需要生效，需要在 labels.targets 中实现/调用相应函数。
+  netize:
+    enable: false
+    roundtrip_cost_bps: 20     # 往返成本（买+卖）的基点
+    turnover_penalty_bps: 10   # 软换手惩罚（仅当今日买入且昨日未持有）
+
+# 股票代码 → 稳定整数 ID 的映射（用于可选的"股票嵌入"特征）
+symbols:
+  use: false                    # 是否启用股票嵌入（true 时要求映射文件存在）
+  map_path: "E:/PythonWork/quantlab3/data/symbol_map/sym2id.json"  # 形如 {"sh.600000": 12, ...}
+
+# ========== 模型 ==========
+model:
+  task: multi                  # regression | multiclass | multi（多分类需提供 num_classes）
+  num_classes: 10              # 当 task=multiclass 时必须为正整数（包含涨停类别）
+  d_model: 128                 # Transformer 内部通道维（增加模型容量）
+  nhead: 4                     # Multi-head 注意与 d_model 匹配（增加注意力头数）
+  num_layers: 2                # Transformer encoder 堆叠层数（增加深度）
+  dim_feedforward: 256         # FFN 隐层宽度（增加FFN容量）
+  dropout: 0.15                # Dropout（适度增加正则化）
+  feature_se: false             # 是否使用 Feature Squeeze-Excitation（启用特征SE）
+  # 股票嵌入开关实际读取 symbols.use；此处无需重复设置
+
+# ========== 训练 ==========
+train:
+  epochs: 10                  # 增加训练轮数
+  lr: 0.0005                  # 降低学习率，更稳定训练
+  weight_decay: 0.0005        # 增加正则化
+  patience: 0                 # 禁用早停机制，完整训练所有epochs
+
+  # 损失混合（仅 regression 有效）：总损失 = alpha_rankic * RankIC + (1 - alpha_rankic) * y-guided Pairwise + beta_pred * pred-guided + gamma_listwise * Listwise
+  alpha_rankic: 1.0            # 越大越强调 RankIC；pairwise 的权重 = 1 - alpha_rankic
+
+  # 时间衰减（按"交易日半衰期"）：越近的日期权重越大，均值会被归一到 1
+  time_decay_halflife: 60       # 约 1.5 个月（30 个交易日）；更关注近期数据
+  time_decay_min_weight: 0.10  # 历史最早样本的权重下限
+  time_decay_normalize: true   # 是否把时间权重缩放到均值≈1（保持 loss 量级稳定）
+  time_decay_apply_in_val: false  # 验证集是否也加权（一般不需要）
+
+  # —— 以下两项仅在 task=multiclass 时使用 ——
+  class_weights: null          # 取消类别权重，使用默认平衡
+  label_smoothing: 0.02         # 标签平滑（增加平滑度）
+  
+  # Focal Loss 配置（处理类别不平衡）
+  focal_loss: true             # 启用Focal Loss
+  focal_alpha: 0.25            # Focal Loss alpha参数
+  focal_gamma: 2.0             # Focal Loss gamma参数
+
+  # 各损失权重（优化权重平衡）
+  mse_weight: 0             # 降低MSE权重
+  ce_weight: 1.0               # 保持CE权重
+  consistency_weight: 0.1      # 增加一致性权重
+
+# ========== Pairwise / Listwise（仅 regression 生效）==========
+pairwise:
+  # y-guided pairwise（只比较当日横截面的极端样本 top/bottom）
+  alpha: 0.0                   # 若给出，则覆盖 1 - train.alpha_rankic（两者和需≈1）
+  k_max: 10                    # 每端最多取 k_max 个样本
+  k_frac: 0.3333               # 或按样本数的 1/3 作为 k（最终取 min(k_max, floor(k_frac*n))）
+  margin_scale: 0.0            # hinge 边际= margin_scale * std(y)；0=不启用边际
+  hard_mining: true            # 仅保留违反边际的对（提高样本"难度"）
+  weight_by_y: true            # 按 |Δy| 加权，放大大幅收益/亏损的成对样本
+
+  # pred-guided pairwise（可选项，默认关闭）
+  beta_pred: 0               # >0 才启用（叠加在总损失上）
+  pred_guided_type: logistic      # hinge | logistic
+  pred_warmup_epochs: 0        # 前若干个 epoch 先不启用 pred-guided，防止早期噪声扰动
+
+  # listwise（组合级学习，模拟"分配权重挑 K 只"）
+  gamma_listwise: 0.0          # >0 才启用；建议从 0.05~0.2 小权重试起
+  list_tau: 0.15               # softmax 温度（越小越尖锐，越像"硬挑几只"）
+  list_k: 100                   # 限制在 top-K 内做 softmax；null=全体 softmax
+  list_normalize_y: true       # 对 y 做当日横截面 z-score（更稳）
+
+# ========== 回测 ==========
+backtest:
+  top_k: 2                     # 每日买入前 k 名（验证/预测阶段使用）
+  k_candidates: [2]            # 在验证窗内尝试的 k 候选集（自适应选最优）
+  hold_days: 2                 # 持有 H 天（需与标签定义/策略一致）
+  fee_bp: 20                   # 单边费率（基点，1 bp=0.01%）
+  slip_bp: 0                   # 单边滑点（基点）
+  use_fees: true               # 回测是否计入费率/滑点
+  vol_floor: 1.0e5             # 成交量地板（股/日），低于此跳过下单
+  max_participation: 0.10      # 参与率上限：委托/roll_vol20，不超过此比例
+  target_class: null           # 多分类任务的目标类别（null=自动选择倒数第二类，避免数据泄漏）
+
+# ========== 序列缓存（X,y,meta,price）==========
+sequence_cache:
+  enable: true                 # 开启后首次生成会把 X/y/meta/price 保存到缓存目录
+  dir: "E:/PythonWork/quantlab3/seq_cache"  # 缓存根目录
+  tag: null                    # 缓存名：null=自动（包含 L/H/指纹）；也可手动指定自定义 tag
+  overwrite: false             # 已有缓存是否覆盖（安全起见默认 false）
+  force_regen: false           # 当前实现未读取该键；若需重建，请设 overwrite: true 或手动清空目录
+
+# ========== 回测规则 =========================
+rules:
+  cooldown_after_loss: { enable: true, loss_threshold_pct: -3.0, cooldown_days: 5 }
+  reentry_downweight:  { enable: true, factor: 0.5, window_days: 10 }
+  skip_gapup_open:     { enable: true, gap_th: 0.07 }
+  skip_limit_up_intraday: { enable: true, eps_bp: 10, limit_up_th: 0.098 }
+  tradable_filter:     { enable: true }
+  liquidity_guard:     { enable: true }   # 具体阈值沿用 backtest.vol_floor / max_participation
+  stop_loss_pct:       { enable: true, pct: 0.05 }
+  take_profit_pct:     { enable: false, pct: 0.08 }
+  trailing_stop:       { enable: true, trail_pct: 0.04 }
+  sell_on_limit_up:    { enable: true, eps_bp: 5, limit_up_th: 0.098 }
+  limit_down_carry:    { enable: true, eps_bp: 5, limit_down_th: -0.098 }
+  time_exit:           { enable: true, min_pnl_pct: null }
+  no_add_on_loss:      { enable: true }
+  drawdown_brake:      { enable: false, window: 20, dd_pct: 0.08, reduce_to: 0.5, mode: shrink_k }
+  exec: { mode: mid, open_slippage_bp: 20, intraday_slippage_bp: 30 }
+  score_cs_z:    { enable: true }
+  score_winsor:  { enable: true, p_low: 0.005, p_high: 0.995 }
+  intraday_events_log: { enable: true }
+
+# ========== 可交易性增强配置 ==========
+tradability:
+  # 标签排除策略
+  label_exclusion:
+    enable: true                 # 是否启用标签排除（涨停股不参与高收益类别竞争）
+    
+  # 特征工程
+  feature_engineering:
+    enable: true                 # 是否启用可交易性特征
+    features:                    # 可交易性特征列表
+      - "limit_up_prob"          # 涨停概率
+      - "open_limit_up"          # 开盘涨停标志
+      - "intraday_limit_up"      # 盘中涨停标志
+      - "price_stability"        # 价格稳定性
+      - "volume_ratio_ma5"       # 成交量相对5日均值
+      - "volume_ratio_ma20"      # 成交量相对20日均值
+      - "intraday_vol"           # 日内波动率
+      - "gap_size"               # 开盘跳空幅度
+  
+  # 多任务学习
+  multi_task:
+    enable: false                # 是否启用多任务学习（同时预测收益和可交易性）
+    tradability_weight: 0.3      # 可交易性任务权重
+  
+  # 后处理过滤
+  post_filtering:
+    enable: true                 # 是否在回测时过滤涨停股
+    filter_limit_up: true        # 过滤T+1开盘涨停股
+    filter_low_liquidity: false  # 过滤低流动性股票
+    min_volume_ratio: 0.5        # 最小成交量比例（相对历史均值）

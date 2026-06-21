@@ -1,0 +1,86 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# Virtual environments
+venv/
+env/
+ENV/
+.venv
+
+# IDE / tooling
+.vscode/
+.idea/
+.cursor/
+.pytest_cache/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Data files (too large for git)
+data/*
+!data/symbol_map/
+!data/symbol_map/**
+
+# Trained model artifacts (too large for git; do not match src/quantlab/models/)
+/models/
+*.pth
+*.pkl
+*.h5
+*.ckpt
+
+# Results and outputs
+results/
+results_e2e/
+output/
+rerun_results/
+
+# Cache
+seq_cache/
+*.cache
+.cache/
+
+# Logs
+*.log
+logs/
+
+# Jupyter Notebook
+.ipynb_checkpoints
+*.ipynb
+
+# Environment variables
+.env
+.env.local
+
+# OS
+Thumbs.db
+.DS_Store
+
+# Temporary files
+*.tmp
+*.temp
+*.bak
+*.swp
+
+
+
